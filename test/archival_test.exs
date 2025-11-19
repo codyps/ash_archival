@@ -4,6 +4,7 @@
 
 defmodule ArchivalTest do
   use ExUnit.Case
+  require Ash.Query
 
   defmodule Author do
     use Ash.Resource,
@@ -164,6 +165,151 @@ defmodule ArchivalTest do
     end
   end
 
+  defmodule Post do
+    use Ash.Resource,
+      domain: ArchivalTest.Domain,
+      data_layer: Ash.DataLayer.Ets,
+      extensions: [AshArchival.Resource]
+
+    ets do
+      table(:posts)
+      private?(true)
+    end
+
+    archive do
+      archive_related([:comments])
+      exclude_read_actions :all_posts
+    end
+
+    actions do
+      default_accept(:*)
+      defaults([:create, :read, :update, :destroy])
+      create(:upsert)
+
+      read(:all_posts)
+
+      update :unarchive do
+        accept([])
+        atomic_upgrade_with(:all_posts)
+        change(set_attribute(:archived_at, nil))
+      end
+    end
+
+    attributes do
+      uuid_primary_key(:id)
+      attribute(:name, :string, public?: true)
+      attribute(:title, :string, public?: true)
+    end
+
+    identities do
+      identity(:unique_name, [:name], pre_check?: true, where: expr(is_nil(archived_at)))
+      identity(:unique_title, [:title], pre_check?: true)
+    end
+
+    relationships do
+      belongs_to :author, Author do
+        public?(true)
+        attribute_writable?(true)
+      end
+
+      has_many(:comments, ArchivalTest.Comment) do
+        public?(true)
+      end
+    end
+  end
+
+  defmodule NegateMark do
+    use Ash.Resource.Change
+
+    def from_dsl(_dsl) do
+      attribute = :mark
+      {__MODULE__, delete: true, attribute: attribute}
+    end
+
+    @impl true
+    def init(opts), do: {:ok, opts}
+
+    @impl true
+    def change(changeset, opts, _context) do
+      attribute = Keyword.fetch!(opts, :attribute)
+      delete = Keyword.fetch!(opts, :delete)
+
+      current_value = Ash.Changeset.get_attribute(changeset, attribute) || 0
+
+      new_value =
+        if delete do
+          -current_value
+        else
+          abs(current_value)
+        end
+
+      Ash.Changeset.force_change_attribute(changeset, attribute, new_value)
+    end
+  end
+
+  defmodule PostAlternate do
+    use Ash.Resource,
+      domain: ArchivalTest.Domain,
+      data_layer: Ash.DataLayer.Ets,
+      extensions: [
+        AshArchival.Resource
+      ]
+
+    require Ash.Expr
+
+    ets do
+      table(:posts_alternate)
+      private?(true)
+    end
+
+    archive do
+      exclude_read_actions :all_posts
+      attribute :mark
+      attribute_type :integer
+      attribute_public? true
+      attribute_change &ArchivalTest.NegateMark.from_dsl/1
+    end
+
+    actions do
+      default_accept(:*)
+      defaults([:create, :read, :update, :destroy])
+      create(:upsert)
+
+      read(:all_posts)
+
+      update :unarchive do
+        accept([])
+        atomic_upgrade_with(:all_posts)
+        change({NegateMark, delete: false})
+      end
+    end
+
+    attributes do
+      uuid_primary_key(:id)
+      attribute(:name, :string, public?: true)
+      attribute(:title, :string, public?: true)
+
+      attribute(:mark, :integer, public?: true, default: 1)
+    end
+
+    identities do
+      identity(:unique_name, [:name], pre_check?: true, where: expr(is_nil(archived_at)))
+      identity(:unique_title, [:title], pre_check?: true)
+    end
+
+    relationships do
+      belongs_to :author, Author do
+        public?(true)
+        attribute_writable?(true)
+      end
+
+      has_many(:comments, ArchivalTest.Comment) do
+        public?(true)
+      end
+    end
+  end
+
+
   defmodule Comment do
     use Ash.Resource,
       domain: ArchivalTest.Domain,
@@ -222,8 +368,10 @@ defmodule ArchivalTest do
       resource(Post)
       resource(UnarchivablePost)
       resource(PostWithArchive)
+      resource(PostAlternate)
       resource(Comment)
       resource(CommentWithArchive)
+      resource(CommentWithAlternateArchive)
     end
   end
 
@@ -258,6 +406,17 @@ defmodule ArchivalTest do
              |> Ash.create!()
              |> Ash.Changeset.for_update(:unarchive)
              |> Ash.update!()
+  end
+
+  test "achived records with alternate attribute are hidden" do
+    post =
+      PostAlternate
+      |> Ash.Changeset.for_create(:create)
+      |> Ash.create!()
+
+    assert :ok = post |> Ash.destroy!()
+
+    assert [] = Ash.read!(PostAlternate)
   end
 
   test "upserts don't consider archived records if included in the identity" do

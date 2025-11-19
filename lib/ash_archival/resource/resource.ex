@@ -3,9 +3,18 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshArchival.Resource do
+  def set_datetime_on(dsl_state) do
+    attribute = AshArchival.Resource.Info.archive_attribute!(dsl_state)
+    {Ash.Resource.Change.SetAttribute, attribute: attribute, value: &DateTime.utc_now/0}
+  end
+
+
   @archive %Spark.Dsl.Section{
     name: :archive,
     describe: "A section for configuring how archival is configured for a resource.",
+    imports: [
+      Ash.Expr
+    ],
     schema: [
       attribute: [
         type: :atom,
@@ -16,6 +25,17 @@ defmodule AshArchival.Resource do
         type: :atom,
         default: :utc_datetime_usec,
         doc: "The attribute type."
+      ],
+      attribute_change: [
+        type: :any,
+        default: &AshArchival.Resource.set_datetime_on/1,
+        doc:
+          "The value to set on or expression to apply to the archival attribute when archiving. Can accept a any value accepted by Ash.Resource.Change.Builtins.set_attribute/2, including expressions."
+      ],
+      attribute_public?: [
+        type: :boolean,
+        default: false,
+        doc: "Whether or not the archive attribute should be public."
       ],
       base_filter?: [
         type: :atom,

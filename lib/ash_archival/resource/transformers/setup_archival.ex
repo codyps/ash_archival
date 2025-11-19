@@ -40,7 +40,7 @@ defmodule AshArchival.Resource.Transformers.SetupArchival do
     attribute_type = AshArchival.Resource.Info.archive_attribute_type!(dsl_state)
 
     Ash.Resource.Builder.add_new_attribute(dsl_state, attribute, attribute_type,
-      public?: false,
+      public?: AshArchival.Resource.Info.archive_attribute_public?(dsl_state),
       allow_nil?: true
     )
   end
@@ -57,7 +57,7 @@ defmodule AshArchival.Resource.Transformers.SetupArchival do
     |> Enum.reduce({:ok, dsl_state}, fn destroy_action, {:ok, dsl_state} ->
       with {:ok, set_archived_at} <-
              Transformer.build_entity(Ash.Resource.Dsl, [:actions, :destroy], :change,
-               change: Ash.Resource.Change.Builtins.set_attribute(attribute, &DateTime.utc_now/0)
+               change: AshArchival.Resource.Info.archive_attribute_change!(dsl_state).(dsl_state)
              ),
            {:ok, archive_related} <-
              Transformer.build_entity(Ash.Resource.Dsl, [:actions, :destroy], :change,
